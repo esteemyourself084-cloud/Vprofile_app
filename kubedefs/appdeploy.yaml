@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vproapp
+  labels:
+    app: vproapp
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: vproapp
+  template:
+    metadata:
+      labels:
+        app: vproapp
+    spec:
+      initContainers:
+      - name: app-init
+        image: busybox:1.36
+        command: ["sh", "-c", "until nc -z vprodb 3306 && nc -z vprocache01 11211 && nc -z vpromq01 5672; do echo 'Waiting for backend services'; sleep 2; done"]
+      containers:
+      - name: vproapp
+        image: ibraheemkhan239/vproapp
+        ports:
+        - containerPort: 8080
