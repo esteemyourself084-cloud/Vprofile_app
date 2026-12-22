@@ -20,6 +20,6 @@ spec:
         command: ["sh", "-c", "until nc -z vprodb 3306 && nc -z vprocache01 11211 && nc -z vpromq01 5672; do echo 'Waiting for backend services'; sleep 2; done"]
       containers:
       - name: vproapp
-        image: ibraheemkhan239/vproapp
+        image: ibraheemkhan239/vproapp:latest@sha256:c8964ed84e009e4941d845ee35117de96e0b57316adb0bf0d61ce3e477c1c728
         ports:
         - containerPort: 8080

@@ -1,0 +1,4 @@
+.env
+kubedefs/secret.yaml
+*.sql
+target/

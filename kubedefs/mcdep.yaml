@@ -5,7 +5,7 @@ metadata:
   labels:
     app: vpromc
 spec:
-  replicas: 3
+  replicas: 1
   selector:
     matchLabels:
       app: vpromc
@@ -16,6 +16,6 @@ spec:
     spec:
       containers:
       - name: vpromc
-        image: memcached:latest
+        image: memcached:1.6.47
         ports:
         - containerPort: 11211

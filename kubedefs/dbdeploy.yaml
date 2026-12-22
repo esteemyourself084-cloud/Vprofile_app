@@ -5,7 +5,9 @@ metadata:
   labels:
     app: vprodb
 spec:
-  replicas: 3
+  replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: vprodb
@@ -16,7 +18,7 @@ spec:
     spec:
       containers:
       - name: vprodb
-        image: ibraheemkhan239/vprodb
+        image: ibraheemkhan239/vprodb:latest@sha256:7c13f70564d179b57439a7d78811275970b38a8572f8e909f34e4dd3ed9f7760
         volumeMounts:
         - mountPath: "/var/lib/mysql"
           name: vpro-db-data
@@ -35,7 +37,7 @@ spec:
 
       initContainers:
       - name: busybox
-        image: busybox:latest
+        image: busybox:1.36
         args: ["rm", "-rf", "/var/lib/mysql/lost+found"]
         volumeMounts:
         - mountPath: /var/lib/mysql

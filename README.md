@@ -2,7 +2,7 @@
 
 Kubernetes manifests for running the Vprofile web application as a multi-tier stack: the app itself, a MySQL-compatible database, Memcached and RabbitMQ, exposed through an NGINX Ingress.
 
-This repository holds the deployment definitions only. The application and database run from prebuilt Docker images.
+This repository holds the Kubernetes manifests plus the configuration files used to build and run the app. The Java source code is not included; the app and database run from prebuilt Docker images.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ flowchart LR
     appsvc --> app[vproapp pods]
     app --> dbsvc[vprodb<br/>:3306]
     app --> mcsvc[vprocache01<br/>:11211]
-    app --> rmqsvc[vprormq01<br/>:5672]
+    app --> rmqsvc[vpromq01<br/>:5672]
     dbsvc --> db[(Database pods)]
     db --> pvc[(db-pv-claim<br/>3Gi)]
     mcsvc --> mc[Memcached pods]
@@ -24,26 +24,32 @@ flowchart LR
 |---|---|---|---|---|---|
 | Application | `vproapp` | `ibraheemkhan239/vproapp` | `vproapp-service` | 8080 | LoadBalancer |
 | Database | `vprodb` | `ibraheemkhan239/vprodb` | `vprodb` | 3306 | ClusterIP |
-| Cache | `vpromc` | `memcached:latest` | `vprocache01` | 11211 | ClusterIP |
-| Message broker | `vprormq` | `rabbitmq` | `vprormq01` | 5672 | ClusterIP |
+| Cache | `vpromc` | `memcached:1.6.47` | `vprocache01` | 11211 | ClusterIP |
+| Message broker | `vprormq` | `rabbitmq:4.3.6` | `vpromq01` | 5672 | ClusterIP |
 
-Each Deployment is set to 3 replicas. Before the app container starts, an init container waits until the database, cache and message broker accept connections.
+The application runs 3 replicas. The database, cache and message broker run 1 each, because they are not set up for clustering or replication. Before the app container starts, an init container waits until the database, cache and message broker accept connections.
 
 ## Repository structure
 
 ```text
-kubedefs/
-├── appdeploy.yaml     # Application Deployment and init container
-├── appservice.yaml    # Application Service
-├── appingress.yaml    # Ingress rule for the public hostname
-├── dbdeploy.yaml      # Database Deployment
-├── dbpvc.yaml         # Persistent volume claim for database files
-├── dbservice.yaml     # Database Service
-├── mcdep.yaml         # Memcached Deployment
-├── mcservice.yaml     # Memcached Service
-├── rmqdeploy.yaml     # RabbitMQ Deployment
-├── rmqservice.yaml    # RabbitMQ Service
-└── secret.yaml        # Database and RabbitMQ passwords
+kubedefs/                        # Kubernetes manifests
+├── appdeploy.yaml               # Application Deployment and init container
+├── appservice.yaml              # Application Service
+├── appingress.yaml              # Ingress rule for the public hostname
+├── dbdeploy.yaml                # Database Deployment
+├── dbpvc.yaml                   # Persistent volume claim for database files
+├── dbservice.yaml               # Database Service
+├── mcdep.yaml                   # Memcached Deployment
+├── mcservice.yaml               # Memcached Service
+├── rmqdeploy.yaml               # RabbitMQ Deployment
+└── rmqservice.yaml              # RabbitMQ Service
+Docker-files/                    # Dockerfiles for the app, database and NGINX images
+docker-compose.yml               # Local container stack
+.env.example                     # Template for the Compose passwords
+src/main/resources/              # application.properties, logging and validation messages
+src/main/webapp/WEB-INF/         # Spring and web.xml configuration
+ansible/                         # Tomcat setup and WAR deployment playbooks
+vagrant/                         # Local virtual machine definitions
 ```
 
 ## Prerequisites
@@ -62,16 +68,22 @@ Review these before deploying:
 |---|---|---|
 | Public hostname | `appingress.yaml` | `vprofile.hkhinfo.uk` |
 | Storage class and size | `dbpvc.yaml` | `default`, `3Gi` |
-| Replica counts | `*deploy.yaml`, `mcdep.yaml` | `3` |
-| Passwords | `secret.yaml` | Keys `db-pass` and `rmq-pass` |
+| Application replicas | `appdeploy.yaml` | `3` |
+| Application and database images | `appdeploy.yaml`, `dbdeploy.yaml` | Pinned by digest |
 
-Values in `secret.yaml` are base64-encoded, which is not encryption. Treat the committed values as demo credentials and replace them for any real deployment. To encode a new value:
+### Images
 
-```bash
-echo -n 'your-password' | base64
-```
+The application and database images are pinned to a specific build by digest. Pushing a new `latest` image does not change what is deployed; update the digest in the manifest to roll out a new build.
 
-The passwords must match those the application image is configured to use.
+### Passwords
+
+Passwords are not stored in this repository. The manifests read them from a Kubernetes Secret named `app-secret`, with keys `db-pass` and `rmq-pass`, which you create during deployment.
+
+The values must match the `jdbc.password` and `rabbitmq.password` settings built into the application image. To change a password, update `application.properties` in the application source, rebuild the image and update the Secret. The database password is only set when the volume is first created, so an existing database also needs its password changed in MySQL.
+
+### Application settings
+
+`src/main/resources/application.properties` shows the settings the app uses. Its password values are placeholders (`${DB_PASSWORD}`, `${RABBITMQ_PASSWORD}`, `${ADMIN_PASSWORD}`). Editing this copy does not affect the prebuilt images.
 
 ## Deployment
 
@@ -82,7 +94,16 @@ The passwords must match those the application image is configured to use.
    cd Vprofile_app
    ```
 
-2. Fix the RabbitMQ hostname mismatch described in [Known issues](#known-issues). Without this, the app pods never start.
+2. Create the Secret (Bash prompts for each password so it stays out of your shell history):
+
+   ```bash
+   read -rsp 'Database password: ' DB_PASS; echo
+   read -rsp 'RabbitMQ password: ' RMQ_PASS; echo
+   kubectl create secret generic app-secret \
+     --from-literal=db-pass="$DB_PASS" \
+     --from-literal=rmq-pass="$RMQ_PASS"
+   unset DB_PASS RMQ_PASS
+   ```
 
 3. Apply the manifests:
 
@@ -110,26 +131,44 @@ To reach the app without DNS, forward a local port and open <http://localhost:80
 kubectl port-forward service/vproapp-service 8080:8080
 ```
 
+## Upgrading an existing deployment
+
+The RabbitMQ Service was previously named `vprormq01`. After applying the new manifests, remove the old one:
+
+```bash
+kubectl delete service vprormq01 --ignore-not-found
+```
+
+## Run locally with Docker Compose
+
+```bash
+cp .env.example .env    # then fill in the passwords
+docker compose up -d
+```
+
+This uses the `vprocontainers/*` images named in `docker-compose.yml`, not the images used by Kubernetes. Rebuilding images from `Docker-files/` needs files that are not in this repository: the Java source or built WAR for the app, and `db_backup.sql` for the database.
+
 ## Troubleshooting
 
 | Symptom | What to check |
 |---|---|
-| App pods stay in `Init:0/1` | `kubectl logs deployment/vproapp -c app-init`, then see the hostname mismatch below |
+| App pods stay in `Init:0/1` | `kubectl logs deployment/vproapp -c app-init`, then check that the database, cache and broker pods are running |
+| Pods show `CreateContainerConfigError` | The `app-secret` Secret is missing; see step 2 of [Deployment](#deployment) |
 | Database pods stay `Pending` | `kubectl describe pvc db-pv-claim`; the StorageClass may not exist |
-| Database pods keep restarting | `kubectl logs deployment/vprodb`; see the replica issue below |
+| Database pods keep restarting | `kubectl logs deployment/vprodb`; `replicas` must stay at 1 |
 | Hostname does not load | `kubectl describe ingress vpro-ingress`, plus the DNS record and ingress controller |
 
-## Known issues
+## Limitations
 
-- **RabbitMQ hostname mismatch:** the init container in `appdeploy.yaml` waits for `vpromq01`, but the Service in `rmqservice.yaml` is named `vprormq01`. The two names must match, and must also match the RabbitMQ host configured inside the application image.
-- **Database replicas share one volume:** all 3 database pods mount the same `ReadWriteOnce` claim. They are not a replicated cluster and cannot safely share the same data files. Set `replicas: 1` in `dbdeploy.yaml`.
-- **Cache and broker replicas are independent:** the Memcached and RabbitMQ pods are not clustered, so each holds its own data. Use `replicas: 1` unless you add clustering.
-- **Images are not pinned:** most images use `latest` or no tag. Pin versions for repeatable deployments.
+- The database, cache and message broker are single instances, so each is a single point of failure.
+- RabbitMQ has no persistent volume, so queued messages are lost if its pod is replaced.
+- The Ingress does not use TLS.
 
 ## Clean up
 
 ```bash
 kubectl delete -f kubedefs/
+kubectl delete secret app-secret
 ```
 
 This also deletes the database volume claim. Depending on the StorageClass reclaim policy, the stored data may be permanently lost.
